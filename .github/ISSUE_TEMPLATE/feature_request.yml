@@ -1,0 +1,98 @@
+name: Feature Request
+description: Propose a new feature, enhancement, or compatibility update for lib-id-generator
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for proposing an improvement to **lib-id-generator** (`com.techsophy:id-generator`)!
+        Please search existing issues before submitting so we can avoid duplicates and preserve Snowflake ID uniqueness and backward compatibility across Awgment services.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Component / Domain Area
+      description: Select the primary area of lib-id-generator this feature affects.
+      options:
+        - Snowflake ID Generation Algorithm
+        - Node ID / Multi-Replica Configuration
+        - Concurrency & Thread Safety
+        - Spring Boot / Java 21 Compatibility
+        - Build / Publishing / CI & Docs
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: user-story
+    attributes:
+      label: User Story / Use Case
+      description: Describe who needs this capability, what problem it solves, and the desired outcome.
+      placeholder: |
+        As a <role, e.g., platform engineer / service developer / library maintainer>,
+        I want <capability>,
+        so that <business or operational outcome>.
+
+        Current limitation or context:
+        ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed-solution
+    attributes:
+      label: Proposed Solution
+      description: Outline the expected public API, bit-layout or node ID allocation changes, and configuration or build impact.
+      placeholder: |
+        - Public API / method signatures (`IdGeneratorImpl`, constructors, `nextId()`, `parse()`):
+        - Bit-layout / epoch / node ID allocation impact:
+        - Concurrency, clock-skew, or exception handling behavior (`InvalidTimeException`, `NodeLimitException`):
+        - Gradle / Java 21 / Spring Boot compatibility or publishing impact:
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Acceptance Criteria
+      description: List verifiable conditions required for this feature to be considered done (happy path, edge cases, concurrency, tests).
+      placeholder: |
+        - [ ] Unique, monotonic ID generation invariant preserved across replicas
+        - [ ] Boundary conditions (node ID bounds, sequence rollover, clock rollback) handled and tested
+        - [ ] Concurrent / multi-threaded uniqueness verified with JUnit 5 tests (>= 85% JaCoCo coverage)
+        - [ ] Javadoc, README, and Maven publishing metadata updated if applicable
+    validations:
+      required: true
+
+  - type: textarea
+    id: security-impact
+    attributes:
+      label: Security, Multi-Replica & Compatibility Impact
+      description: Optional. Note any ID predictability/collision risks, MAC/network-interface fallback behavior, or breaking API/binary changes.
+      placeholder: |
+        - Collision / clock-skew / node ID exhaustion risks across replicas:
+        - Backward compatibility / semantic versioning (`com.techsophy:id-generator`) considerations:
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Optional. Describe any workarounds or alternative designs you considered.
+      placeholder: |
+        Describe alternative approaches and why the proposed solution is preferred.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: submission-checklist
+    attributes:
+      label: Pre-Submission Checklist
+      description: Confirm the following before submitting.
+      options:
+        - label: I have searched existing issues to confirm this is not a duplicate.
+          required: true
+        - label: I have removed any secrets, tokens, internal URLs, or sensitive environment details from this issue.
+          required: true
