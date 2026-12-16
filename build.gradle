@@ -31,12 +31,14 @@ dependencies {
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.release = 21
-    options.compilerArgs.addAll(['-parameters', '-Xlint:deprecation', '-Xlint:unchecked'])
+    options.compilerArgs.addAll(['-parameters', '-Xlint:deprecation', '-Xlint:unchecked', '-Werror'])
 }
 
 javadoc {
     options.encoding = 'UTF-8'
     options.addBooleanOption('html5', true)
+    // Fail on any Javadoc warning (missing comments, bad tags).
+    options.addBooleanOption('Xwerror', true)
 }
 
 test {
