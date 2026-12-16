@@ -207,7 +207,7 @@ class IdGeneratorImplTest {
         IdGeneratorImpl generator = generator(2, now);
         long before = generator.nextLongId();
 
-        now.decrementAndGet();
+        now.set(BASE - 10); // beyond the default 5 ms tolerance
         assertThrows(InvalidTimeException.class, generator::nextLongId);
 
         now.set(BASE + 1);
@@ -219,7 +219,7 @@ class IdGeneratorImplTest {
         AtomicLong now = new AtomicLong(BASE);
         IdGeneratorImpl generator = generator(2, now);
         generator.nextLongId();
-        now.decrementAndGet();
+        now.set(BASE - 10);
         assertThrows(InvalidTimeException.class, generator::nextLongId);
         now.set(BASE + 5);
 
@@ -245,10 +245,153 @@ class IdGeneratorImplTest {
         }
     }
 
+    // ---- customEpoch validation --------------------------------------------------------------
+
     @Test
-    void futureEpochIsRejectedOnGeneration() {
-        IdGeneratorImpl generator = new IdGeneratorImpl(123, 23614304021729L);
-        assertThrows(InvalidTimeException.class, generator::nextId);
+    void futureEpochIsRejectedAtConstruction() {
+        assertThrows(InvalidTimeException.class, () -> new IdGeneratorImpl(123, 23614304021729L));
+    }
+
+    @Test
+    void epochOneMillisecondAheadOfClockIsRejected() {
+        AtomicLong now = new AtomicLong(BASE);
+        assertThrows(InvalidTimeException.class,
+                () -> new IdGeneratorImpl(1, BASE + 1, new TestClock(now::get)));
+    }
+
+    @Test
+    void negativeEpochIsRejected() {
+        AtomicLong now = new AtomicLong(BASE);
+        assertThrows(InvalidTimeException.class,
+                () -> new IdGeneratorImpl(1, -1, new TestClock(now::get)));
+        assertThrows(InvalidTimeException.class, () -> new IdGeneratorImpl(1, Long.MIN_VALUE));
+    }
+
+    @Test
+    void epochEqualToCurrentClockIsAccepted() {
+        AtomicLong now = new AtomicLong(BASE);
+        IdGeneratorImpl generator = new IdGeneratorImpl(1, BASE, new TestClock(now::get));
+        long id = generator.nextLongId();
+        assertEquals(new ParsedId(BASE, 1, 0), generator.parseToRecord(id));
+        assertTrue(id >= 0);
+    }
+
+    @Test
+    void clockEarlierThanEpochAfterConstructionIsRejected() {
+        AtomicLong now = new AtomicLong(BASE);
+        IdGeneratorImpl generator = generator(1, now);
+
+        now.set(EPOCH - 1); // timestamp delta -1 would previously slip past the initial lastTimestamp
+        assertThrows(InvalidTimeException.class, generator::nextLongId);
+        now.set(EPOCH - 500);
+        assertThrows(InvalidTimeException.class, generator::nextLongId);
+    }
+
+    // ---- 41-bit overflow ---------------------------------------------------------------------
+
+    private static final long MAX_TIMESTAMP = (1L << 41) - 1;
+
+    @Test
+    void maximumTimestampIsAcceptedAndOneMoreIsRejected() {
+        AtomicLong now = new AtomicLong(MAX_TIMESTAMP);
+        IdGeneratorImpl generator = new IdGeneratorImpl(1023, 0, new TestClock(now::get));
+
+        long last = generator.nextLongId();
+        assertTrue(last > 0, "Largest timestamp must still give a positive ID");
+        assertEquals(new ParsedId(MAX_TIMESTAMP, 1023, 0), generator.parseToRecord(last));
+
+        now.set(MAX_TIMESTAMP + 1);
+        assertThrows(InvalidTimeException.class, generator::nextLongId);
+
+        now.set(MAX_TIMESTAMP);
+        long again = generator.nextLongId();
+        assertEquals(last + 1, again, "A rejected call must not change generator state");
+    }
+
+    @Test
+    void rolloverIntoOverflowFailsWithoutCorruptingState() {
+        AtomicLong now = new AtomicLong(MAX_TIMESTAMP);
+        AtomicBoolean rolling = new AtomicBoolean();
+        IdGeneratorImpl generator = new IdGeneratorImpl(1, 0, new TestClock(() -> {
+            long value = now.get();
+            if (rolling.get()) {
+                now.set(MAX_TIMESTAMP + 1);
+            }
+            return value;
+        }));
+        exhaustSequence(generator);
+
+        rolling.set(true);
+        assertThrows(InvalidTimeException.class, generator::nextLongId);
+    }
+
+    // ---- NTP tolerance at the start of a call --------------------------------------------------
+
+    @Test
+    void backwardStepWithinToleranceWaitsForClockToCatchUp() {
+        AtomicLong now = new AtomicLong(BASE);
+        Deque<Long> script = new ArrayDeque<>();
+        IdGeneratorImpl generator = new IdGeneratorImpl(2, EPOCH, new TestClock(() -> {
+            Long scripted = script.poll();
+            return scripted != null ? scripted : now.get();
+        }), 5);
+        long first = generator.nextLongId();
+
+        script.addAll(List.of(BASE - 3, BASE - 1, BASE)); // 3 ms back, then recovers
+        long second = generator.nextLongId();
+
+        assertTrue(second > first, "ID after recovery must be greater than the previous one");
+        assertEquals(new ParsedId(BASE, 2, 1), generator.parseToRecord(second));
+    }
+
+    @Test
+    void backwardStepBeyondToleranceFailsImmediately() {
+        AtomicLong now = new AtomicLong(BASE);
+        IdGeneratorImpl generator = generator(2, now);
+        generator.nextLongId();
+
+        now.set(BASE - 6); // default tolerance is 5 ms
+        assertTimeoutPreemptively(Duration.ofSeconds(10),
+                () -> assertThrows(InvalidTimeException.class, generator::nextLongId));
+    }
+
+    @Test
+    void zeroToleranceRejectsAnyBackwardStep() {
+        AtomicLong now = new AtomicLong(BASE);
+        IdGeneratorImpl generator = new IdGeneratorImpl(2, EPOCH, new TestClock(now::get), 0);
+        generator.nextLongId();
+
+        now.set(BASE - 1);
+        assertTimeoutPreemptively(Duration.ofSeconds(10),
+                () -> assertThrows(InvalidTimeException.class, generator::nextLongId));
+    }
+
+    @Test
+    void backwardStepWithinToleranceThatWorsensBeyondToleranceFails() {
+        AtomicLong now = new AtomicLong(BASE);
+        Deque<Long> script = new ArrayDeque<>();
+        IdGeneratorImpl generator = new IdGeneratorImpl(2, EPOCH, new TestClock(() -> {
+            Long scripted = script.poll();
+            return scripted != null ? scripted : now.get();
+        }), 5);
+        generator.nextLongId();
+
+        script.addAll(List.of(BASE - 3, BASE - 20)); // starts within tolerance, then steps far back
+        assertTimeoutPreemptively(Duration.ofSeconds(10),
+                () -> assertThrows(InvalidTimeException.class, generator::nextLongId));
+    }
+
+    @Test
+    void failedBackwardStepLeavesStateUnchanged() {
+        AtomicLong now = new AtomicLong(BASE);
+        IdGeneratorImpl generator = generator(2, now);
+        long first = generator.nextLongId();
+
+        now.set(BASE - 50);
+        assertThrows(InvalidTimeException.class, generator::nextLongId);
+
+        now.set(BASE);
+        assertEquals(first + 1, generator.nextLongId());
     }
 
     // ---- node id derivation -----------------------------------------------------------------

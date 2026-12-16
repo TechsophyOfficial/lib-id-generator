@@ -6,7 +6,7 @@ import java.util.Map;
 /**
  * Generates and inspects unique, time-ordered 64-bit Snowflake identifiers.
  *
- * <p>Every identifier is a strictly positive signed {@code long} with this layout
+ * <p>Every identifier is a non-negative signed {@code long} with this layout
  * (most significant bit first):</p>
  *
  * <pre>
@@ -22,10 +22,11 @@ public interface IdGenerator
     /**
      * Returns the next identifier as a primitive {@code long} (no allocation).
      *
-     * @return a strictly positive identifier, greater than every identifier previously
-     *         returned by this generator
-     * @throws com.techsophy.idgenerator.exception.InvalidTimeException if the system clock
-     *         moved backwards
+     * @return a non-negative identifier, greater than every identifier previously returned by
+     *         this generator
+     * @throws com.techsophy.idgenerator.exception.InvalidTimeException if the clock moved backwards
+     *         by more than the configured tolerance, is earlier than the custom epoch, or the
+     *         41-bit timestamp range is exhausted
      */
     long nextLongId();
 
