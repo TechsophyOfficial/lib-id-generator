@@ -5,7 +5,9 @@ import com.techsophy.idgenerator.exception.NodeLimitException;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Field;
 import java.math.BigInteger;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -21,8 +23,53 @@ class IdGeneratorImplTest {
     }
 
     @Test
-    void nextIdIsUniqueAcrossSequenceRollover() {
-        // 20,000 rapid calls exceed the 4,096 IDs/ms sequence space and exercise the rollover wait.
+    void sequenceRolloverWaitsForNextMillisecond() throws ReflectiveOperationException {
+        // Deterministic on any machine speed: put the generator at the last sequence of the current
+        // millisecond so the next call must roll over. Retries only guard against the millisecond
+        // ticking between setup and the call. Replaced by an injectable Clock in a later PR.
+        IdGeneratorImpl generator = new IdGeneratorImpl(9);
+        Field lastTimestamp = IdGeneratorImpl.class.getDeclaredField("lastTimestamp");
+        Field minSequence = IdGeneratorImpl.class.getDeclaredField("minSequence");
+        lastTimestamp.setAccessible(true);
+        minSequence.setAccessible(true);
+        boolean rolledOver = false;
+        for (int attempt = 0; attempt < 1_000 && !rolledOver; attempt++) {
+            long now = Instant.now().toEpochMilli() - 1420070400000L;
+            lastTimestamp.setLong(generator, now);
+            minSequence.setLong(generator, 4095L);
+            Map<String, Long> parsed = generator.parse(generator.nextId().longValue());
+            long newTimestamp = parsed.get("timeStamp") - 1420070400000L;
+            if (newTimestamp > now) {
+                Assertions.assertEquals(0L, parsed.get("sequence"));
+                rolledOver = true;
+            }
+        }
+        Assertions.assertTrue(rolledOver, "Sequence rollover into the next millisecond was never observed");
+    }
+
+    @Test
+    void sequenceIncrementsWithinSameMillisecond() throws ReflectiveOperationException {
+        IdGeneratorImpl generator = new IdGeneratorImpl(9);
+        Field lastTimestamp = IdGeneratorImpl.class.getDeclaredField("lastTimestamp");
+        Field minSequence = IdGeneratorImpl.class.getDeclaredField("minSequence");
+        lastTimestamp.setAccessible(true);
+        minSequence.setAccessible(true);
+        boolean incremented = false;
+        for (int attempt = 0; attempt < 1_000 && !incremented; attempt++) {
+            long now = Instant.now().toEpochMilli() - 1420070400000L;
+            lastTimestamp.setLong(generator, now);
+            minSequence.setLong(generator, 7L);
+            Map<String, Long> parsed = generator.parse(generator.nextId().longValue());
+            if (parsed.get("timeStamp") - 1420070400000L == now) {
+                Assertions.assertEquals(8L, parsed.get("sequence"));
+                incremented = true;
+            }
+        }
+        Assertions.assertTrue(incremented, "Same-millisecond sequence increment was never observed");
+    }
+
+    @Test
+    void nextIdIsUniqueAcrossManyCalls() {
         IdGeneratorImpl generator = new IdGeneratorImpl(5);
         Set<BigInteger> ids = new HashSet<>();
         BigInteger previous = BigInteger.ZERO;
