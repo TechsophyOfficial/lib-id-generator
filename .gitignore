@@ -1,35 +1,33 @@
-HELP.md
-target/
-.gradle
-!.mvn/wrapper/maven-wrapper.jar
-!**/src/main/**/target/
-!**/src/test/**/target/
-shashwat sinha_0xB2992FA6_SECRET.pgp
-
-### STS ###
-.apt_generated
-.classpath
-.factorypath
-.project
-.settings
-.springBeans
-.sts4-cache
-
-### IntelliJ IDEA ###
-.idea
-*.iws
-*.iml
-*.ipr
-
-### NetBeans ###
-/nbproject/private/
-/nbbuild/
-/dist/
-/nbdist/
-/.nb-gradle/
+# Gradle
+.gradle/
 build/
-!**/src/main/**/build/
-!**/src/test/**/build/
+!gradle/wrapper/gradle-wrapper.jar
 
-### VS Code ###
+# IDEs
+.idea/
+*.iml
+*.iws
+*.ipr
+.classpath
+.project
+.settings/
 .vscode/
+.factorypath
+.apt_generated
+.sts4-cache
+.nb-gradle/
+nbproject/private/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets and key material — never commit
+*.pgp
+*.gpg
+*.enc
+*.asc
+*.jks
+*.p12
+.env
+.env.*

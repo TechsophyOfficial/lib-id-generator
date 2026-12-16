@@ -1,0 +1,69 @@
+name: Release
+
+# Publishes to the Maven Central Portal only when a version tag (v*) is pushed.
+# Untagged pushes never publish. Credentials come exclusively from repository secrets.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Derive version from tag
+        id: version
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::Tag '$tag' is not a valid vMAJOR.MINOR.PATCH version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify
+        run: ./gradlew --no-daemon -PLIBRARY_VERSION="${{ steps.version.outputs.version }}" clean check javadoc
+
+      - name: Sign and stage artifacts
+        env:
+          ORG_GRADLE_PROJECT_signingKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingPassword: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ORG_GRADLE_PROJECT_signingKey}" ]; then
+            echo "::error::SIGNING_KEY secret is not configured"
+            exit 1
+          fi
+          ./gradlew --no-daemon -PLIBRARY_VERSION="${{ steps.version.outputs.version }}" publishAllPublicationsToStagingRepository
+          (cd build/central-staging && zip -qr ../central-bundle.zip .)
+
+      - name: Upload bundle to Maven Central Portal
+        env:
+          PORTAL_USERNAME: ${{ secrets.CENTRAL_PORTAL_USERNAME }}
+          PORTAL_PASSWORD: ${{ secrets.CENTRAL_PORTAL_PASSWORD }}
+        run: |
+          set -euo pipefail
+          token=$(printf '%s:%s' "$PORTAL_USERNAME" "$PORTAL_PASSWORD" | base64 -w0)
+          # USER_MANAGED: the bundle is validated and then waits for a maintainer to release it in the Portal.
+          curl --fail-with-body -sS \
+            -H "Authorization: Bearer ${token}" \
+            --form-string "name=id-generator-${{ steps.version.outputs.version }}" \
+            --form-string "publishingType=USER_MANAGED" \
+            -F "bundle=@build/central-bundle.zip" \
+            https://central.sonatype.com/api/v1/publisher/upload
