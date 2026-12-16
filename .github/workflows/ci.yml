@@ -35,6 +35,14 @@ jobs:
             exit 1
           fi
 
+      - name: No synchronized monitors in library code (ReentrantLock only)
+        run: |
+          set -euo pipefail
+          if grep -rnE '\bsynchronized\b' src/main --include='*.java' | grep -vE '^\S+:[0-9]+:\s*(//|\*|/\*)'; then
+            echo "::error::Use ReentrantLock instead of synchronized (virtual-thread friendly)"
+            exit 1
+          fi
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -42,6 +50,9 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # -Werror (compile) and -Xwerror (Javadoc) make any warning fail the build;
+      # `check` also runs the JUnit suites (incl. platform- and virtual-thread stress tests)
+      # and enforces the JaCoCo gates (90% instruction / 85% branch).
       - name: Check, Javadoc and publish to Maven Local
         run: ./gradlew --no-daemon clean check javadoc publishToMavenLocal
 
