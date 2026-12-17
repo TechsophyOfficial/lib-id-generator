@@ -39,6 +39,7 @@ public class IdGeneratorImpl implements IdGenerator
     private static final int SEQUENCE_BITS = 12;
     private static final long MAX_NODE_ID = (1L << NODE_ID_BITS) - 1;
     private static final long MAX_SEQUENCE = (1L << SEQUENCE_BITS) - 1;
+    private static final long MAX_TIMESTAMP = (1L << EPOCH_BITS) - 1;
     private static final long DEFAULT_CUSTOM_EPOCH = 1420070400000L;
     private static final long DEFAULT_MAX_CLOCK_BACKWARD_TOLERANCE_MILLIS = 5L;
 
@@ -78,7 +79,8 @@ public class IdGeneratorImpl implements IdGenerator
      *
      * @param nodeId      unique node id, {@code 0..1023}
      * @param customEpoch epoch, in epoch milliseconds, that the timestamp field counts from
-     * @throws NodeLimitException if {@code nodeId} is out of range
+     * @throws NodeLimitException   if {@code nodeId} is out of range
+     * @throws InvalidTimeException if {@code customEpoch} is negative or in the future
      */
     public IdGeneratorImpl(long nodeId, long customEpoch)
     {
@@ -93,6 +95,7 @@ public class IdGeneratorImpl implements IdGenerator
      * @param clock       time source; inject a controllable clock in tests
      * @throws NodeLimitException   if {@code nodeId} is out of range
      * @throws NullPointerException if {@code clock} is {@code null}
+     * @throws InvalidTimeException if {@code customEpoch} is negative or in the future
      */
     public IdGeneratorImpl(long nodeId, long customEpoch, Clock clock)
     {
@@ -107,13 +110,15 @@ public class IdGeneratorImpl implements IdGenerator
      *                                        field counts from
      * @param clock                           time source
      * @param maxClockBackwardToleranceMillis how far, in milliseconds, the clock may step backwards
-     *                                        (for example an NTP correction). Validated and exposed
-     *                                        via {@link #getMaxClockBackwardToleranceMillis()}; not
-     *                                        yet applied to generation, which still fails on any
-     *                                        backward step
+     *                                        (for example an NTP correction) before generation
+     *                                        fails. A smaller step makes the generator wait until
+     *                                        the clock catches up; a larger one throws
+     *                                        {@link InvalidTimeException}
      * @throws NodeLimitException       if {@code nodeId} is out of range
      * @throws NullPointerException     if {@code clock} is {@code null}
      * @throws IllegalArgumentException if {@code maxClockBackwardToleranceMillis} is negative
+     * @throws InvalidTimeException     if {@code customEpoch} is negative or later than the
+     *                                  clock's current time
      */
     public IdGeneratorImpl(long nodeId, long customEpoch, Clock clock, long maxClockBackwardToleranceMillis)
     {
@@ -125,9 +130,14 @@ public class IdGeneratorImpl implements IdGenerator
         {
             throw new IllegalArgumentException("maxClockBackwardToleranceMillis must not be negative");
         }
+        Objects.requireNonNull(clock, "clock");
+        if (customEpoch < 0 || customEpoch > clock.millis())
+        {
+            throw new InvalidTimeException("customEpoch must be between 0 and the current time");
+        }
         this.nodeId = nodeId;
         this.customEpoch = customEpoch;
-        this.clock = Objects.requireNonNull(clock, "clock");
+        this.clock = clock;
         this.maxClockBackwardToleranceMillis = maxClockBackwardToleranceMillis;
     }
 
@@ -138,9 +148,14 @@ public class IdGeneratorImpl implements IdGenerator
         try
         {
             long currentTimestamp = timestamp();
-            if (currentTimestamp < lastTimestamp)
+            if (currentTimestamp < 0)
             {
                 throw new InvalidTimeException("Invalid System Clock!");
+            }
+            if (currentTimestamp < lastTimestamp)
+            {
+                // Small backward step (e.g. NTP): wait for the clock to catch up; large: fail.
+                currentTimestamp = awaitTimestamp(currentTimestamp, lastTimestamp);
             }
             long nextSequence = 0;
             if (currentTimestamp == lastTimestamp)
@@ -148,11 +163,16 @@ public class IdGeneratorImpl implements IdGenerator
                 nextSequence = (sequence + 1) & MAX_SEQUENCE;
                 if (nextSequence == 0)
                 {
-                    // Sequence exhausted: may throw, so nothing has been mutated yet.
-                    currentTimestamp = waitNextMillis(currentTimestamp);
+                    // Sequence exhausted: wait for the next millisecond.
+                    currentTimestamp = awaitTimestamp(currentTimestamp, lastTimestamp + 1);
                 }
             }
+            if (currentTimestamp > MAX_TIMESTAMP)
+            {
+                throw new InvalidTimeException("Timestamp exceeds the 41-bit range; customEpoch is too old");
+            }
 
+            // Nothing above mutated state, so every failure leaves the generator unchanged.
             sequence = nextSequence;
             lastTimestamp = currentTimestamp;
             return currentTimestamp << (NODE_ID_BITS + SEQUENCE_BITS)
@@ -176,10 +196,14 @@ public class IdGeneratorImpl implements IdGenerator
         return clock.millis() - customEpoch;
     }
 
-    private long waitNextMillis(long currentTimestamp)
+    /**
+     * Spins until the clock reaches {@code target}. Throws if, at any point, the clock is more than
+     * {@code maxClockBackwardToleranceMillis} behind the last issued timestamp.
+     */
+    private long awaitTimestamp(long currentTimestamp, long target)
     {
         long timestamp = currentTimestamp;
-        while (timestamp <= lastTimestamp)
+        while (timestamp < target)
         {
             if (lastTimestamp - timestamp > maxClockBackwardToleranceMillis)
             {
