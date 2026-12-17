@@ -39,6 +39,7 @@ javadoc {
     options.addBooleanOption('html5', true)
     // Fail on any Javadoc warning (missing comments, bad tags).
     options.addBooleanOption('Xwerror', true)
+    options.addBooleanOption('Xdoclint:all', true)
 }
 
 test {
