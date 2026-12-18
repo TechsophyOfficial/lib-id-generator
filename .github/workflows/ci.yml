@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - modernize/v2-java21-snowflake
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Repository hygiene (no secrets, no legacy publishing files)
+        run: |
+          set -euo pipefail
+          bad=$(git ls-files | grep -E '(\.enc|\.pgp|\.gpg|\.asc|\.jks|\.p12)$|(^|/)gradle\.properties$|(^|/)\.env' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Forbidden secret/credential files are tracked:"
+            echo "$bad"
+            exit 1
+          fi
+          if [ -e .circleci ]; then
+            echo "::error::Legacy .circleci configuration must not be present"
+            exit 1
+          fi
+
+      - name: No synchronized monitors in library code (ReentrantLock only)
+        run: |
+          set -euo pipefail
+          if grep -rnE '\bsynchronized\b' src/main --include='*.java' | grep -vE '^\S+:[0-9]+:\s*(//|\*|/\*)'; then
+            echo "::error::Use ReentrantLock instead of synchronized (virtual-thread friendly)"
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # -Werror (compile) and -Xwerror (Javadoc) make any warning fail the build;
+      # `check` also runs the JUnit suites (incl. platform- and virtual-thread stress tests)
+      # and enforces the JaCoCo gates (90% instruction / 85% branch).
+      - name: Check, Javadoc and publish to Maven Local
+        run: ./gradlew --no-daemon clean check javadoc publishToMavenLocal
+
+      - name: No Spring or other EOL test dependencies
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon -q dependencies --configuration testRuntimeClasspath > deps.txt
+          if grep -qiE 'springframework|mockito' deps.txt; then
+            echo "::error::Spring/Mockito found on the test classpath"
+            exit 1
+          fi
+
+      - name: Upload test and coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          path: |
+            build/reports/tests/test
+            build/reports/jacoco/test
